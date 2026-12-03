@@ -135,7 +135,11 @@ Commands use `COMMAND_LONG` and explicitly target the bridge's system and compon
 
 A single Start command performs the following sequence:
 
-1. Request a one-time Start authorization through `/autonomy/prepare_start`.
+1. Download the latest uploaded PX4 mission using `MISSION_REQUEST_LIST` and
+   `MISSION_REQUEST_INT`. Select the last `MAV_CMD_NAV_WAYPOINT` in sequence order.
+   Store its latitude/longitude through `/autonomy/set_gps_destination`
+   (`interfaces/SetGpsDestination`, `use_cruise_altitude=true`), then request a
+   one-time Start authorization through `/autonomy/prepare_start`.
 2. Request `/autonomy/start_preflight` using the authorization token.
 3. Wait for the service response and corresponding `/autonomy/preflight_result`.
 4. Validate the passing result and its timestamp within the 30-second window.
@@ -264,4 +268,22 @@ Integrated Raspberry Pi, Pixhawk, and Widow hardware validation is tracked under
 
 The updated bridge requires the corresponding autonomy services and
 StartMission and StartPreflight interfaces implemented in Autonomous-Systems.
-Both repositories must use compatible versions.
+Both repositories must use compatible versions. Rebuild `interfaces` and its
+consumers with the `SetGpsDestination.use_cruise_altitude` field from #141.
+
+### Plan View destination (#141)
+
+Every Start downloads the plan again; no destination from an earlier download
+is reused. Only global-coordinate navigation waypoints are candidates; takeoff,
+landing, camera actions and RTL are not destinations. Altitudes are ignored;
+autonomy uses `cruise_altitude_m` above its takeoff point. All other callers keep
+the existing altitude behavior by leaving `use_cruise_altitude=false`.
+
+Missing/invalid plans, download failure or destination rejection stop Start
+before authorization and preflight, with `LIDRON_START:` status text and a denied
+command ACK. Requests retry up to five times (1.5 s for count, 250 ms for items).
+Abort cancels a pending download. Complete QGC uploads before pressing Start;
+do not edit/upload during Start. See [SITL workflow](testing/issue-141.md).
+Full ordered-route support remains under
+[AS #104](https://github.com/LiDRON7/Autonomous-Systems/issues/104) and
+[AS #105](https://github.com/LiDRON7/Autonomous-Systems/issues/105).

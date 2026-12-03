@@ -728,7 +728,7 @@ def test_start_final_validation(action_bridge, state, fresh, valid, ready, expec
 
 @pytest.mark.parametrize("command_id, handler", [
     (CMD_CHECK, "request_preflight"),
-    (CMD_START, "request_start_authorization"),
+    (CMD_START, "request_plan"),
     (CMD_PAUSE, "request_mission_action"),
     (CMD_RESUME, "request_mission_action"),
     (CMD_ABORT, "request_mission_action"),
