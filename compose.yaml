@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: airborne/Dockerfile
       additional_contexts:
-        autonomy_interfaces: "${AUTONOMY_INTERFACES_DIR:-../Autonomous-Systems/src/interfaces}"
+        autonomy_interfaces: ../Autonomous-Systems/src/interfaces
     container_name: airborne-bridge
     # Off by default: the radio is on Pixhawk TELEM1. Only for the radio on the Pi's USB.
     profiles: ["radio-bridge"]
@@ -65,7 +65,7 @@ services:
       context: .
       dockerfile: airborne/Dockerfile
       additional_contexts:
-        autonomy_interfaces: "${AUTONOMY_INTERFACES_DIR:-../Autonomous-Systems/src/interfaces}"
+        autonomy_interfaces: ../Autonomous-Systems/src/interfaces
     container_name: qgc-command-bridge
     restart: unless-stopped
     init: true
