@@ -11,19 +11,18 @@ Record these topics for the [automatic flight recorder](https://github.com/LiDRO
 | Topic | Type | Used by | For |
 | --- | --- | --- | --- |
 | `/autonomy/state` | `std_msgs/String` | flight recorder | Mission state, such as `HOLD` or `ABORT` |
-| Structured status from [Autonomous-Systems #142](https://github.com/LiDRON7/Autonomous-Systems/issues/142) | Pending confirmation from Edwin | flight recorder, mission timeline | Mission state and the reason for changes |
-| `/autonomy/preflight_result` | `std_msgs/String` (JSON) | flight recorder, mission timeline | Pass/fail and the check timestamp |
+| `/autonomy/status` | `std_msgs/msg/String` (JSON) | flight recorder, mission timeline | Mission `state`, `reason`, and `severity` (Autonomous-Systems #142) |
+| `/autonomy/preflight_result` | `std_msgs/msg/String` (JSON) | flight recorder, mission timeline | Pass/fail, check timestamp, and `failed_checks` when provided |
 | `/autonomy/path` | `nav_msgs/Path` | flight recorder | Planned route |
 | `/autonomy/occupancy_grid` | `nav_msgs/OccupancyGrid` | flight recorder | Obstacle map used for planning |
 | `/landing/assessment` | `std_msgs/String` (JSON) | flight recorder | Landing-site assessment and reason when published |
 | `/fmu/out/vehicle_status` | `px4_msgs/VehicleStatus` | flight recorder, mission timeline | Arming, disarming, and PX4 mode changes |
 | `/fmu/out/vehicle_command_ack` | `px4_msgs/VehicleCommandAck` | flight recorder, mission timeline | PX4 command outcomes, including rejections |
-
-The #142 status topic is still pending. Add its exact ROS 2 topic name and message type to the recorder list once Edwin confirms them.
+| `/fmu/out/timesync_status` | `px4_msgs/TimesyncStatus` | flight recorder, mission timeline | DDS clock offset for matching PX4's arming timestamp |
 
 Record `/oakd/depth/image` at a reduced rate per #97. Omit full-rate `/oakd/depth/points`.
 
-Preflight runs before arming, when the per-flight bag has yet to start. The current result message carries only `success` and `checked_at_s`. The failure details are in the `/autonomy/preflight_check` service response. The recorder and autonomy owners still need to agree on how to preserve pre-arm results and their failure details.
+Preflight runs before arming. The recorder in #97 needs to retain the preceding `/autonomy/preflight_result` messages and write them to the flight bag with their original recording times so the timeline can show them before T+0. Builds with #142 include `failed_checks` for failed preflight checks.
 
 ## Camera (`oak-d`)
 
