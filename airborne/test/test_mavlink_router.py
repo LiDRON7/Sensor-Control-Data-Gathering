@@ -30,7 +30,7 @@ def test_router_finds_qgc_by_broadcast_then_relays_everything_both_ways():
     qgc, bridge = udp(), udp()
     seen = []
     router = Router(os.ttyname(slave), 115200, "127.0.0.1", gcs_port=0,
-                    bridge=bridge.getsockname(), on_gcs=seen.append)
+                    bridge=bridge.getsockname(), on_gcs=seen.append, ignore_loopback=False)
     # A test can't receive a real broadcast, so "broadcast" goes to the fake QGC's port.
     router.broadcast = qgc.getsockname()
 
@@ -59,3 +59,26 @@ def test_router_finds_qgc_by_broadcast_then_relays_everything_both_ways():
     run(router)
     assert qgc.recv(100) == b"bridge-reply"
     assert os.read(master, 100) == b"bridge-reply"
+
+
+def test_router_survives_the_pixhawk_usb_going_away_and_reopens_it():
+    master, slave = os.openpty()
+    qgc, bridge = udp(), udp()
+    router = Router(os.ttyname(slave), 115200, "127.0.0.1", gcs_port=0, bridge=bridge.getsockname(),
+                    log=lambda text: None, ignore_loopback=False)
+    os.close(master)  # Pixhawk unplugged or rebooting: reads fail with an I/O error
+    run(router)
+    assert router.px4 is None
+    # QGC traffic still reaches the bridge with the Pixhawk gone.
+    qgc.sendto(b"qgc-bytes", ("127.0.0.1", router.gcs.getsockname()[1]))
+    run(router)
+    assert bridge.recv(100) == b"qgc-bytes"
+    # The Pixhawk comes back (here on a new port): the router reopens it within a second.
+    master, slave = os.openpty()
+    router.serial = os.ttyname(slave)
+    for _ in range(30):
+        router.step(timeout=0.05)
+    assert router.px4 is not None
+    os.write(master, b"px4-again")
+    run(router)
+    assert qgc.recv(100) == b"px4-again"

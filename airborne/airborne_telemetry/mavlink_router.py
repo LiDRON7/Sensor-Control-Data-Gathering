@@ -16,12 +16,17 @@ os.environ["MAVLINK20"] = "1"
 from pymavlink import mavutil
 
 GCS_TIMEOUT_S = 10.0
+RETRY_S = 1.0
 
 
 class Router:
-    def __init__(self, serial, baud, gcs_broadcast, gcs_port=14550, bridge=("127.0.0.1", 14540), on_gcs=None):
-        self.px4 = mavutil.mavlink_connection(serial, baud=baud)
-        self.px4.mav.robust_parsing = True
+    def __init__(self, serial, baud, gcs_broadcast, gcs_port=14550, bridge=("127.0.0.1", 14540), on_gcs=None, log=print,
+                 ignore_loopback=True):
+        self.serial, self.baud, self.log = serial, baud, log
+        self.ignore_loopback = ignore_loopback
+        self.px4 = None
+        self.retry_at = 0.0
+        self._open_px4()
         self.gcs = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.gcs.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         self.gcs.bind(("0.0.0.0", gcs_port))
@@ -32,6 +37,32 @@ class Router:
         self.peers = {}
         self.on_gcs = on_gcs or (lambda address: None)
 
+    def _open_px4(self):
+        # The Pixhawk's USB goes away when it reboots or the cable is bumped: keep QGC and the bridge up, retry each second.
+        self.retry_at = time.monotonic() + RETRY_S
+        try:
+            self.px4 = mavutil.mavlink_connection(self.serial, baud=self.baud)
+            self.px4.mav.robust_parsing = True
+            self.log(f"Pixhawk open on {self.serial}")
+        except OSError as error:
+            self.px4 = None
+            self.log(f"Pixhawk not available on {self.serial}: {error}")
+
+    def _lost_px4(self, error):
+        self.log(f"Pixhawk link lost: {error}")
+        try:
+            self.px4.close()
+        except OSError:
+            pass
+        self.px4 = None
+
+    def _to_px4(self, data):
+        if self.px4 is not None:
+            try:
+                self.px4.write(data)
+            except OSError as error:
+                self._lost_px4(error)
+
     def _send(self, sock, data, address):
         try:
             sock.sendto(data, address)
@@ -39,10 +70,18 @@ class Router:
             pass  # No hotspot (lab Wi-Fi) or nobody listening yet: drop it, MAVLink streams resend.
 
     def step(self, timeout=1.0):
-        ready, _, _ = select.select([self.px4.fd, self.gcs, self.bridge], [], [], timeout)
+        if self.px4 is None and time.monotonic() >= self.retry_at:
+            self._open_px4()
+        sources = [self.gcs, self.bridge] + ([self.px4.fd] if self.px4 is not None else [])
+        ready, _, _ = select.select(sources, [], [], timeout if self.px4 is not None else min(timeout, RETRY_S))
         now = time.monotonic()
-        if self.px4.fd in ready:
-            data = self.px4.port.read(self.px4.port.in_waiting or 1)
+        data = None
+        if self.px4 is not None and self.px4.fd in ready:
+            try:
+                data = self.px4.port.read(self.px4.port.in_waiting or 1)
+            except OSError as error:
+                self._lost_px4(error)
+        if data:
             self._send(self.bridge, data, self.bridge_addr)
             for peer in self.peers:
                 self._send(self.gcs, data, peer)
@@ -53,14 +92,16 @@ class Router:
                         self._send(self.gcs, msg.get_msgbuf(), self.broadcast)
         if self.gcs in ready:
             data, peer = self.gcs.recvfrom(65535)
-            if peer not in self.peers:
-                self.on_gcs(peer[0])
-            self.peers[peer] = now
-            self.px4.write(data)
-            self._send(self.bridge, data, self.bridge_addr)
+            # QGC never runs on the Pi; a local sender must not take the video stream.
+            if not (self.ignore_loopback and peer[0].startswith("127.")):
+                if peer not in self.peers:
+                    self.on_gcs(peer[0])
+                self.peers[peer] = now
+                self._to_px4(data)
+                self._send(self.bridge, data, self.bridge_addr)
         if self.bridge in ready:
             data = self.bridge.recv(65535)
-            self.px4.write(data)
+            self._to_px4(data)
             for peer in self.peers:
                 self._send(self.gcs, data, peer)
         gone = [peer for peer, seen in self.peers.items() if now - seen > GCS_TIMEOUT_S]
@@ -88,7 +129,7 @@ def main(args=None):
         node.get_logger().info(f"QGC at {address}" if address else "QGC gone")
         publisher.publish(String(data=address))
 
-    router = Router(serial, baud, gcs_broadcast, on_gcs=on_gcs)
+    router = Router(serial, baud, gcs_broadcast, on_gcs=on_gcs, log=node.get_logger().info)
     node.get_logger().info(f"Relaying {serial} to QGC (UDP 14550, broadcast {gcs_broadcast}) and the bridge (UDP 14540)")
     try:
         while rclpy.ok():

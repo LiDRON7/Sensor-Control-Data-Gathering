@@ -98,8 +98,13 @@ services:
     init: true
     network_mode: host
     ipc: host
-    devices:
-      - "${PIXHAWK_DEVICE:-/dev/serial/by-id/usb-Auterion_PX4_FMU_v6X.x_0-if00}:/dev/pixhawk"
+    # The whole /dev, not a `devices:` entry: the Pixhawk's USB comes and goes (it reboots, the cable gets bumped), and
+    # Docker resolves a device only once at start. On 2026-12-04 the USB came back during a restart and the container
+    # stayed down for good. USB serial ports are character devices with major number 166.
+    volumes:
+      - /dev:/dev
+    device_cgroup_rules:
+      - "c 166:* rmw"
     group_add:
       - "${SERIAL_GID:-20}"
     environment:
@@ -107,7 +112,14 @@ services:
       FASTDDS_BUILTIN_TRANSPORTS: UDPv4
     security_opt:
       - no-new-privileges:true
-    command: ["ros2", "run", "airborne_telemetry", "mavlink_router"]
+    command:
+      - ros2
+      - run
+      - airborne_telemetry
+      - mavlink_router
+      - --ros-args
+      - -p
+      - "serial:=${PIXHAWK_DEVICE:-/dev/serial/by-id/usb-Auterion_PX4_FMU_v6X.x_0-if00}"
 
   # Connects PX4 (TELEM2) to ROS 2: /fmu/in/* and /fmu/out/* for the autonomy code.
   px4-agent:
