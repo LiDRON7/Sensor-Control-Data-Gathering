@@ -22,6 +22,7 @@ setup(
         "console_scripts": [
         "airborne_bridge = airborne_telemetry.node:main",
         "mavlink_command_bridge = airborne_telemetry.command_bridge:main",
+        "mavlink_router = airborne_telemetry.mavlink_router:main",
         ],
     },
 )

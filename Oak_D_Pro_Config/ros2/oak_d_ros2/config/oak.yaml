@@ -7,7 +7,8 @@
     upside_down: true
     show_preview: true
     enable_stream: false
-    stream_host: "10.42.0.113"
+    # Empty: stream to the QGC laptop the MAVLink router finds. Set an address to always stream there instead.
+    stream_host: ""
     stream_port: 5600
     stream_width: 640
     stream_height: 480
