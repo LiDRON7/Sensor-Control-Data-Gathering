@@ -82,3 +82,18 @@ def test_router_survives_the_pixhawk_usb_going_away_and_reopens_it():
     os.write(master, b"px4-again")
     run(router)
     assert qgc.recv(100) == b"px4-again"
+
+
+def test_a_tool_on_the_pi_gets_mavlink_but_not_the_video():
+    master, slave = os.openpty()
+    tool, bridge = udp(), udp()
+    seen = []
+    router = Router(os.ttyname(slave), 115200, "127.0.0.1", gcs_port=0, bridge=bridge.getsockname(),
+                    on_gcs=seen.append, log=lambda text: None)
+    tool.sendto(b"tool-bytes", ("127.0.0.1", router.gcs.getsockname()[1]))
+    run(router)
+    assert os.read(master, 100) == b"tool-bytes"
+    os.write(master, b"px4-reply")
+    run(router)
+    assert tool.recv(100) == b"px4-reply"
+    assert seen == []

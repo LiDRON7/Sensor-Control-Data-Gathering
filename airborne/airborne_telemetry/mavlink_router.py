@@ -36,6 +36,7 @@ class Router:
         self.bridge_addr = bridge
         self.peers = {}
         self.on_gcs = on_gcs or (lambda address: None)
+        self.video = ""
 
     def _open_px4(self):
         # The Pixhawk's USB goes away when it reboots or the cable is bumped: keep QGC and the bridge up, retry each second.
@@ -92,13 +93,10 @@ class Router:
                         self._send(self.gcs, msg.get_msgbuf(), self.broadcast)
         if self.gcs in ready:
             data, peer = self.gcs.recvfrom(65535)
-            # QGC never runs on the Pi; a local sender must not take the video stream.
-            if not (self.ignore_loopback and peer[0].startswith("127.")):
-                if peer not in self.peers:
-                    self.on_gcs(peer[0])
-                self.peers[peer] = now
-                self._to_px4(data)
-                self._send(self.bridge, data, self.bridge_addr)
+            self.peers[peer] = now
+            self._to_px4(data)
+            self._send(self.bridge, data, self.bridge_addr)
+            self._update_video()
         if self.bridge in ready:
             data = self.bridge.recv(65535)
             self._to_px4(data)
@@ -108,7 +106,15 @@ class Router:
         for peer in gone:
             del self.peers[peer]
         if gone:
-            self.on_gcs(next(iter(self.peers))[0] if self.peers else "")
+            self._update_video()
+
+    def _update_video(self):
+        # Tools on the Pi itself (widow_flip_spin.py, pxset.py over udpout:127.0.0.1:14550) get MAVLink but never the
+        # video: QGC doesn't run on the Pi.
+        target = next((ip for ip, _ in self.peers if not (self.ignore_loopback and ip.startswith("127."))), "")
+        if target != self.video:
+            self.video = target
+            self.on_gcs(target)
 
 
 def main(args=None):
