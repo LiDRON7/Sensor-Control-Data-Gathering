@@ -143,7 +143,7 @@ These values were already set on Widow when we tested. To check them on another 
 
 ## 4. Start everything
 
-1. Create `~/LiDRON/Sensor-Control-Data-Gathering/.env`. `PIXHAWK_DEVICE` and `RADIO_DEVICE` are only used by `airborne-bridge`, which flight tests don't run, so they can stay as below:
+1. Create `~/LiDRON/Sensor-Control-Data-Gathering/.env`. Widow’s QGroundControl command bridge uses PIXHAWK_DEVICE to locate the Pixhawk USB connection. RADIO_DEVICE is used by the optional airborne-bridge service.
 
    ```dotenv
    PIXHAWK_DEVICE=/dev/serial/by-id/usb-Auterion_PX4_FMU_v6X.x_0-if00
@@ -153,10 +153,17 @@ These values were already set on Widow when we tested. To check them on another 
    ROS_DOMAIN_ID=0
    ```
 
-2. Start the sensor containers:
+2. Start the sensor containers from `~/LiDRON/Sensor-Control-Data-Gathering`.
+
+   On Widow, start the QGroundControl command bridge as well.
 
    ```bash
-   cd ~/LiDRON/Sensor-Control-Data-Gathering
+   docker compose up -d --build px4-agent oak-d qgc-command-bridge
+   ```
+
+   For setups without the QGroundControl command bridge, run:
+
+   ```bash
    docker compose up -d --build px4-agent oak-d
    ```
 

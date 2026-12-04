@@ -85,6 +85,29 @@ Full Resume state recovery was demonstrated in QGroundControl SITL.
 Team review remains pending.
 Integrated Widow hardware validation is tracked under Autonomous-Systems#144.
 
+### Widow Pi connection (Issue #143)
+
+QGroundControl connects to the Pixhawk through the SiK telemetry radio on
+TELEM1. The deployment uses the Pixhawk's USB connection to carry MAVLink 2
+traffic to the command bridge on Widow's Raspberry Pi. Bridge replies and
+status messages use the same route back to QGroundControl.
+
+| Setting | Configured value |
+| --- | --- |
+| Docker Compose service | `qgc-command-bridge` |
+| Pixhawk USB path on the Pi | `/dev/serial/by-id/usb-Auterion_PX4_FMU_v6X.x_0-if00` |
+| USB device inside the container | `/dev/pixhawk` |
+| Serial baud rate | `115200` |
+| MAVLink address | System `1`, component `192` |
+| Network ports | None for the bridge in USB mode |
+
+The PX4 DDS connection uses TELEM2 through the separate `px4-agent` service.
+
+**Validation status.** The Docker image build and container checks passed.
+Hardware validation is pending because the Pi did not detect the Pixhawk
+over USB during the bench attempt. The QGroundControl round trip, automatic
+startup, and crash recovery still need to be verified on Widow.
+
 ### Component identity
 | Parameter | Value |
 | --- | --- |

@@ -58,6 +58,7 @@ class CommandBridge(Node):
 
         # MAVLink connection parameters
         self.declare_parameter("mavlink_endpoint", "udpin:0.0.0.0:14540")
+        self.declare_parameter("mavlink_baud", 57600)
         self.declare_parameter("system_id", 1)
         self.declare_parameter("component_id", 192)
 
@@ -65,8 +66,12 @@ class CommandBridge(Node):
         self.system_id = self.get_parameter("system_id").value
         self.component_id = self.get_parameter("component_id").value
 
-        self.connection = mavutil.mavlink_connection(endpoint, source_system=self.system_id,
-                                                    source_component=self.component_id)
+        self.connection = mavutil.mavlink_connection(
+            endpoint,
+            baud=self.get_parameter("mavlink_baud").value,
+            source_system=self.system_id,
+            source_component=self.component_id,
+        )
         self.get_logger().info(f"MAVLink connection opened: {endpoint}")
 
         self.get_logger().info("MAVLink Command Bridge initialized")

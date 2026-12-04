@@ -31,6 +31,8 @@ WORKDIR /opt/airborne_ws
 
 COPY airborne/ src/airborne/
 
+COPY --from=autonomy_interfaces . src/interfaces/
+
 RUN source "/opt/ros/${ROS_DISTRO}/setup.bash" \
     && rosdep update \
     && apt-get update \
@@ -43,7 +45,7 @@ RUN source "/opt/ros/${ROS_DISTRO}/setup.bash" \
     && rm -rf /var/lib/apt/lists/* \
     && python /usr/bin/colcon build \
         --merge-install \
-        --packages-select airborne_telemetry
+        --packages-up-to airborne_telemetry
 
 RUN addgroup --system airborne \
     && adduser \
