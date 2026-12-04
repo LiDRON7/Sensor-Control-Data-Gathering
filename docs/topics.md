@@ -4,6 +4,27 @@ Every ROS 2 topic these containers publish, and who uses it. The autonomy side i
 
 To see them live: `docker exec oak-d bash -lc "source /opt/ros/jazzy/setup.bash && ros2 topic list"`.
 
+## Autonomy topics for flight recording
+
+Record these topics for the [automatic flight recorder](https://github.com/LiDRON7/Sensor-Control-Data-Gathering/issues/97) and the [post-flight mission timeline](https://github.com/LiDRON7/Autonomous-Systems/issues/145).
+
+| Topic | Type | Used by | For |
+| --- | --- | --- | --- |
+| `/autonomy/state` | `std_msgs/String` | flight recorder | Mission state, such as `HOLD` or `ABORT` |
+| Structured status from [Autonomous-Systems #142](https://github.com/LiDRON7/Autonomous-Systems/issues/142) | Pending confirmation from Edwin | flight recorder, mission timeline | Mission state and the reason for changes |
+| `/autonomy/preflight_result` | `std_msgs/String` (JSON) | flight recorder, mission timeline | Pass/fail and the check timestamp |
+| `/autonomy/path` | `nav_msgs/Path` | flight recorder | Planned route |
+| `/autonomy/occupancy_grid` | `nav_msgs/OccupancyGrid` | flight recorder | Obstacle map used for planning |
+| `/landing/assessment` | `std_msgs/String` (JSON) | flight recorder | Landing-site assessment and reason when published |
+| `/fmu/out/vehicle_status` | `px4_msgs/VehicleStatus` | flight recorder, mission timeline | Arming, disarming, and PX4 mode changes |
+| `/fmu/out/vehicle_command_ack` | `px4_msgs/VehicleCommandAck` | flight recorder, mission timeline | PX4 command outcomes, including rejections |
+
+The #142 status topic is still pending. Add its exact ROS 2 topic name and message type to the recorder list once Edwin confirms them.
+
+Record `/oakd/depth/image` at a reduced rate per #97. Omit full-rate `/oakd/depth/points`.
+
+Preflight runs before arming, when the per-flight bag has yet to start. The current result message carries only `success` and `checked_at_s`. The failure details are in the `/autonomy/preflight_check` service response. The recorder and autonomy owners still need to agree on how to preserve pre-arm results and their failure details.
+
 ## Camera (`oak-d`)
 
 Code: [node.py](../Oak_D_Pro_Config/ros2/oak_d_ros2/oak_d_ros2/node.py). The depth topics only exist when `publish_depth: true` in [oak.yaml](../Oak_D_Pro_Config/ros2/oak_d_ros2/config/oak.yaml).
@@ -137,7 +158,11 @@ Commands use `COMMAND_LONG` and explicitly target the bridge's system and compon
 
 A single Start command performs the following sequence:
 
-1. Request a one-time Start authorization through `/autonomy/prepare_start`.
+1. Download the latest uploaded PX4 mission using `MISSION_REQUEST_LIST` and
+   `MISSION_REQUEST_INT`. Select the last `MAV_CMD_NAV_WAYPOINT` in sequence order.
+   Store its latitude/longitude through `/autonomy/set_gps_destination`
+   (`interfaces/SetGpsDestination`, `use_cruise_altitude=true`), then request a
+   one-time Start authorization through `/autonomy/prepare_start`.
 2. Request `/autonomy/start_preflight` using the authorization token.
 3. Wait for the service response and corresponding `/autonomy/preflight_result`.
 4. Validate the passing result and its timestamp within the 30-second window.
@@ -266,4 +291,22 @@ Integrated Raspberry Pi, Pixhawk, and Widow hardware validation is tracked under
 
 The updated bridge requires the corresponding autonomy services and
 StartMission and StartPreflight interfaces implemented in Autonomous-Systems.
-Both repositories must use compatible versions.
+Both repositories must use compatible versions. Rebuild `interfaces` and its
+consumers with the `SetGpsDestination.use_cruise_altitude` field from #141.
+
+### Plan View destination (#141)
+
+Every Start downloads the plan again; no destination from an earlier download
+is reused. Only global-coordinate navigation waypoints are candidates; takeoff,
+landing, camera actions and RTL are not destinations. Altitudes are ignored;
+autonomy uses `cruise_altitude_m` above its takeoff point. All other callers keep
+the existing altitude behavior by leaving `use_cruise_altitude=false`.
+
+Missing/invalid plans, download failure or destination rejection stop Start
+before authorization and preflight, with `LIDRON_START:` status text and a denied
+command ACK. Requests retry up to five times (1.5 s for count, 250 ms for items).
+Abort cancels a pending download. Complete QGC uploads before pressing Start;
+do not edit/upload during Start. See [SITL workflow](testing/issue-141.md).
+Full ordered-route support remains under
+[AS #104](https://github.com/LiDRON7/Autonomous-Systems/issues/104) and
+[AS #105](https://github.com/LiDRON7/Autonomous-Systems/issues/105).

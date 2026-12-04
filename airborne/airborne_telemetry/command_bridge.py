@@ -2,6 +2,7 @@ import os
 import json
 import time
 import math
+from concurrent.futures import Future
 
 os.environ["MAVLINK20"] = "1"
 
@@ -9,7 +10,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.clock import Clock, ClockType
 from std_srvs.srv import Trigger, SetBool
-from interfaces.srv import StartMission, StartPreflight
+from interfaces.srv import SetGpsDestination, StartMission, StartPreflight
 from std_msgs.msg import String
 from pymavlink import mavutil
 
@@ -85,6 +86,7 @@ class CommandBridge(Node):
         self.enable_client = self.create_client(SetBool, "/autonomy/enable")
         self.resume_client = self.create_client(Trigger, "/autonomy/resume")
         self.abort_client = self.create_client(Trigger, "/autonomy/abort")
+        self.destination_client = self.create_client(SetGpsDestination, "/autonomy/set_gps_destination")
 
         # Autonomy state and preflight tracking
         self.preflight_result = None
@@ -237,6 +239,8 @@ class CommandBridge(Node):
 
             elif message.get_type() == "COMMAND_LONG":
                 self.handle_command(message)
+            elif message.get_type() in ("MISSION_COUNT", "MISSION_ITEM_INT", "MISSION_ACK"):
+                self.handle_plan_message(message)
 
     def handle_command(self, message):
 
@@ -268,7 +272,7 @@ class CommandBridge(Node):
             )
 
         elif command_id == CMD_START:
-            self.request_start_authorization(
+            self.request_plan(
                 command_id,
                 source_system,
                 source_component
@@ -288,6 +292,110 @@ class CommandBridge(Node):
                 source_system,
                 source_component
             )
+
+    def request_plan(self, command_id, source_system, source_component):
+        if self.pending_command is not None:
+            self.send_ack(command_id, mavutil.mavlink.MAV_RESULT_TEMPORARILY_REJECTED,
+                          source_system, source_component)
+            return
+        if not self.is_mission_state_fresh() or self.mission_state not in START_ALLOWED_STATES:
+            self.send_statustext("LIDRON_START:Requires an idle mission state",
+                                 mavutil.mavlink.MAV_SEVERITY_WARNING)
+            self.send_ack(command_id, mavutil.mavlink.MAV_RESULT_DENIED,
+                          source_system, source_component)
+            return
+        self.pending_command = {
+            "command_id": command_id, "source_system": source_system,
+            "source_component": source_component, "future": Future(),
+            "stage": "PLAN_COUNT", "deadline": time.monotonic() + self.command_timeout_s,
+            "last_waypoint": None, "retries": 0, "next_progress_ack_at": 0.0,
+        }
+        try:
+            self.send_plan_request()
+        except Exception as error:
+            self.reject_plan(f"Plan request failed: {error}")
+
+    def reject_plan(self, reason):
+        self.send_statustext(f"LIDRON_START:{reason}", mavutil.mavlink.MAV_SEVERITY_WARNING)
+        self.finish_command(mavutil.mavlink.MAV_RESULT_DENIED)
+
+    def send_plan_request(self):
+        pending = self.pending_command
+        if pending["stage"] == "PLAN_COUNT":
+            self.connection.mav.mission_request_list_send(
+                self.system_id, 1, mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+            timeout = 1.5
+        else:
+            self.connection.mav.mission_request_int_send(
+                self.system_id, 1, pending["sequence"],
+                mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+            timeout = 0.25
+        pending["deadline"] = time.monotonic() + timeout
+
+    def handle_plan_message(self, message):
+        pending = self.pending_command
+        if pending is None or pending["stage"] not in ("PLAN_COUNT", "PLAN_ITEMS"):
+            return
+        if (message.get_srcSystem() != self.system_id or message.get_srcComponent() != 1
+                or message.target_system != self.system_id
+                or message.target_component != self.component_id
+                or message.mission_type != mavutil.mavlink.MAV_MISSION_TYPE_MISSION):
+            return
+        try:
+            kind = message.get_type()
+            if kind == "MISSION_ACK":
+                self.reject_plan("PX4 rejected plan download; retry Start")
+                return
+            if kind == "MISSION_COUNT" and pending["stage"] == "PLAN_COUNT":
+                if not 0 < message.count <= 65535:
+                    self.reject_plan("Upload a non-empty plan before Start")
+                    return
+                pending.update(stage="PLAN_ITEMS", count=message.count, sequence=0)
+            elif kind == "MISSION_ITEM_INT" and pending["stage"] == "PLAN_ITEMS":
+                if message.seq != pending["sequence"]:
+                    self.send_plan_request()
+                    return
+                if message.command == mavutil.mavlink.MAV_CMD_NAV_WAYPOINT:
+                    if message.frame not in (
+                        mavutil.mavlink.MAV_FRAME_GLOBAL_INT,
+                        mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+                        mavutil.mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT_INT,
+                        mavutil.mavlink.MAV_FRAME_GLOBAL,
+                        mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+                        mavutil.mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT,
+                    ):
+                        self.reject_plan("Plan waypoint must use global coordinates")
+                        return
+                    latitude, longitude = message.x / 1e7, message.y / 1e7
+                    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+                        self.reject_plan("Plan waypoint coordinates are invalid")
+                        return
+                    pending["last_waypoint"] = latitude, longitude
+                pending["sequence"] += 1
+            else:
+                return
+            pending["retries"] = 0
+            if pending["sequence"] < pending["count"]:
+                self.send_plan_request()
+                return
+            self.connection.mav.mission_ack_send(
+                self.system_id, 1, mavutil.mavlink.MAV_MISSION_ACCEPTED,
+                mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+            pending["stage"] = "SET_DESTINATION"
+            if pending["last_waypoint"] is None:
+                self.reject_plan("Plan has no navigation waypoint; upload one and retry")
+                return
+            if not self.destination_client.service_is_ready():
+                self.reject_plan("Destination service unavailable")
+                return
+            request = SetGpsDestination.Request()
+            request.latitude, request.longitude = pending["last_waypoint"]
+            request.use_cruise_altitude = True
+            pending["future"] = self.destination_client.call_async(request)
+            pending["stage"] = "SET_DESTINATION"
+            pending["deadline"] = time.monotonic() + self.command_timeout_s
+        except Exception as error:
+            self.reject_plan(f"Plan download failed: {error}")
 
     def request_mission_action(self, command_id, source_system, source_component):
 
@@ -609,6 +717,14 @@ class CommandBridge(Node):
 
         pending = self.pending_command
 
+        if pending.get("stage") in ("PLAN_COUNT", "PLAN_ITEMS"):
+            try:
+                self.connection.mav.mission_ack_send(
+                    self.system_id, 1, mavutil.mavlink.MAV_MISSION_OPERATION_CANCELLED,
+                    mavutil.mavlink.MAV_MISSION_TYPE_MISSION)
+            except Exception as error:
+                self.get_logger().warning(f"Plan cancellation could not be sent: {error}")
+
         self.pending_command = None
 
         self.send_ack(
@@ -626,8 +742,20 @@ class CommandBridge(Node):
         pending = self.pending_command
         future = pending["future"]
 
+        now = time.monotonic()
         # Handle command timeout
-        if time.monotonic() >= pending["deadline"]:
+        if now >= pending["deadline"]:
+
+            if pending["stage"] in ("PLAN_COUNT", "PLAN_ITEMS"):
+                if pending["retries"] < 5:
+                    pending["retries"] += 1
+                    try:
+                        self.send_plan_request()
+                    except Exception as error:
+                        self.reject_plan(f"Plan request failed: {error}")
+                else:
+                    self.reject_plan("Plan download timed out; finish upload and retry Start")
+                return
 
             if not future.done():
                 future.cancel()
@@ -644,6 +772,36 @@ class CommandBridge(Node):
                     mavutil.mavlink.MAV_SEVERITY_WARNING
                 )
             self.finish_command(mavutil.mavlink.MAV_RESULT_FAILED)
+            return
+
+        # Keep QGroundControl waiting for the final Start result during plan readback and preflight.
+        next_ack = pending.get("next_progress_ack_at")
+        if next_ack is not None and now >= next_ack:
+            pending["next_progress_ack_at"] = now + 0.5
+            try:
+                self.send_ack(pending["command_id"], mavutil.mavlink.MAV_RESULT_IN_PROGRESS,
+                              pending["source_system"], pending["source_component"])
+            except OSError as error:
+                self.get_logger().warning(f"Start progress ACK could not be sent: {error}")
+
+        if pending["stage"] in ("PLAN_COUNT", "PLAN_ITEMS"):
+            return
+
+        if pending["stage"] == "SET_DESTINATION":
+            if not future.done():
+                return
+            try:
+                response = future.result()
+                if not response.accepted:
+                    self.reject_plan(response.message)
+                    return
+                self.pending_command = None
+                self.request_start_authorization(
+                    CMD_START, pending["source_system"], pending["source_component"])
+                if self.pending_command is not None:
+                    self.pending_command["next_progress_ack_at"] = pending["next_progress_ack_at"]
+            except Exception as error:
+                self.reject_plan(f"Destination request failed: {error}")
             return
 
         # Process Start authorization response
@@ -881,7 +1039,7 @@ class CommandBridge(Node):
         self.connection.mav.command_ack_send(
             command_id,
             result,
-            0,
+            255 if result == mavutil.mavlink.MAV_RESULT_IN_PROGRESS else 0,
             0,
             source_system,
             source_component
