@@ -1011,6 +1011,8 @@ class CommandBridge(Node):
             self.process_service_response(future)
 
     def send_statustext(self, text, severity):
+        # QGC reads aloud anything NOTICE or worse; the bridge's messages stay in QGC's message list, silent.
+        severity = max(severity, mavutil.mavlink.MAV_SEVERITY_INFO)
         payload = text.encode("utf-8")
 
         if len(payload) < 50:
