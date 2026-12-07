@@ -39,10 +39,10 @@ def count(node, size):
 
 
 def waypoint(node, sequence, latitude=18.1, longitude=-66.2,
-             command=mav.MAV_CMD_NAV_WAYPOINT, frame=mav.MAV_FRAME_GLOBAL_RELATIVE_ALT):
+             command=mav.MAV_CMD_NAV_WAYPOINT, frame=mav.MAV_FRAME_GLOBAL_RELATIVE_ALT, altitude=9999.0):
     receive(node, mav.MAVLink_mission_item_int_message(
         1, 192, sequence, frame, command, 0, 1, 0, 0, 0, 0,
-        round(latitude * 1e7), round(longitude * 1e7), 9999.0, 0))
+        round(latitude * 1e7), round(longitude * 1e7), altitude, 0))
 
 
 def start(node):
@@ -62,6 +62,7 @@ def test_last_waypoint_and_updated_plan_are_read_on_each_start(plan_bridge):
         assert request.longitude == -66.2
         assert request.use_cruise_altitude is True
         assert request.altitude == 0.0
+        assert request.cruise_altitude_m == 0.0
         node.request_start_authorization.assert_not_called()
         future = node.pending_command["future"]
         future.done.return_value = True
@@ -215,3 +216,20 @@ def test_px4_download_rejection_does_not_start(plan_bridge):
     receive(plan_bridge, mav.MAVLink_mission_ack_message(1, 192, mav.MAV_MISSION_DENIED, 0))
     assert plan_bridge.pending_command is None
     plan_bridge.request_start_authorization.assert_not_called()
+
+
+def test_takeoff_altitude_sets_cruise_height(plan_bridge):
+    start(plan_bridge)
+    count(plan_bridge, 2)
+    waypoint(plan_bridge, 0, command=mav.MAV_CMD_NAV_TAKEOFF, altitude=8.0)
+    waypoint(plan_bridge, 1)
+    request = plan_bridge.destination_client.call_async.call_args.args[0]
+    assert request.cruise_altitude_m == 8.0
+
+
+def test_takeoff_altitude_above_sea_level_rejected(plan_bridge):
+    start(plan_bridge)
+    count(plan_bridge, 2)
+    waypoint(plan_bridge, 0, command=mav.MAV_CMD_NAV_TAKEOFF, frame=mav.MAV_FRAME_GLOBAL)
+    assert plan_bridge.pending_command is None
+    plan_bridge.destination_client.call_async.assert_not_called()

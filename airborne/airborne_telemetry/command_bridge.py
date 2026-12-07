@@ -308,7 +308,7 @@ class CommandBridge(Node):
             "command_id": command_id, "source_system": source_system,
             "source_component": source_component, "future": Future(),
             "stage": "PLAN_COUNT", "deadline": time.monotonic() + self.command_timeout_s,
-            "last_waypoint": None, "retries": 0, "next_progress_ack_at": 0.0,
+            "last_waypoint": None, "cruise_altitude": 0.0, "retries": 0, "next_progress_ack_at": 0.0,
         }
         try:
             self.send_plan_request()
@@ -371,6 +371,15 @@ class CommandBridge(Node):
                         self.reject_plan("Plan waypoint coordinates are invalid")
                         return
                     pending["last_waypoint"] = latitude, longitude
+                elif message.command == mavutil.mavlink.MAV_CMD_NAV_TAKEOFF:
+                    # The Takeoff altitude is the cruise height; autonomy checks its limits.
+                    if message.frame not in (
+                        mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+                        mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+                    ):
+                        self.reject_plan("Takeoff altitude must be relative to home")
+                        return
+                    pending["cruise_altitude"] = float(message.z)
                 pending["sequence"] += 1
             else:
                 return
@@ -391,6 +400,7 @@ class CommandBridge(Node):
             request = SetGpsDestination.Request()
             request.latitude, request.longitude = pending["last_waypoint"]
             request.use_cruise_altitude = True
+            request.cruise_altitude_m = pending["cruise_altitude"]
             pending["future"] = self.destination_client.call_async(request)
             pending["stage"] = "SET_DESTINATION"
             pending["deadline"] = time.monotonic() + self.command_timeout_s
