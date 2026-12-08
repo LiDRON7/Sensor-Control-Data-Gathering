@@ -33,3 +33,12 @@ def test_upside_down_camera_sees_top_left_pixel_as_right_and_down():
     forward, left, up = depth_points(turned, intrinsics, step=1)[0]
     assert forward == 2.0 and left < 0 and up < 0
     np.testing.assert_allclose((left, up), (-0.16, -0.08), rtol=1e-6)   # mirror of the upright case
+
+
+def test_guard_corners_are_masked_after_the_turn():
+    from oak_d_ros2.depth import mask_guards, upright
+    raw = np.full((400, 640), 2000, dtype=np.uint16)
+    masked = mask_guards(upright(raw, INTRINSICS)[0])
+    assert masked[0, 0] == 0 and masked[0, -1] == 0 and masked[79, 127] == 0 and masked[79, 512] == 0
+    assert masked[80, 0] == 2000 and masked[0, 128] == 2000 and masked[-1, 0] == 2000 and masked[-1, -1] == 2000
+    assert (masked == 0).mean() == 0.08 and raw.min() == 2000   # input left untouched

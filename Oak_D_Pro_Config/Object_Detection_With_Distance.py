@@ -44,10 +44,16 @@ with dai.Pipeline() as pipeline:
         dai.node.StereoDepth
     ).build(
         True,
-        dai.node.StereoDepth.PresetMode.FAST_DENSITY,
+        # FAST_ACCURACY: confidence 55 (FAST_DENSITY had 15) and a tighter
+        # left-right check (5 px, was 10), so sky, grass and blur give holes
+        # instead of random near disparities. All in the stereo hardware block.
+        dai.node.StereoDepth.PresetMode.FAST_ACCURACY,
         (640, 400),
         CAMERA_FPS
     )
+    # Hole filling paints low-confidence pixels with a superpixel average:
+    # made-up depth the obstacle map takes as real. Holes are safer.
+    stereo.initialConfig.postProcessing.holeFilling.enable = False
 
     # -----------------------------------------------------
     # ALIGN DEPTH TO RGB

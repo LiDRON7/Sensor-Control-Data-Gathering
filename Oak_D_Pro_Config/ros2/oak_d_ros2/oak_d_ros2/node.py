@@ -23,7 +23,7 @@ from std_msgs.msg import Header, String
 
 from oak_d_interfaces.msg import ObjectDistanceArray
 
-from .depth import depth_points, upright
+from .depth import depth_points, mask_guards, upright
 from .messages import distance_message
 
 
@@ -176,7 +176,7 @@ class OakDistanceNode(Node):
         intrinsics = self._intrinsics
         if self.upside_down:
             depth, intrinsics = upright(depth, intrinsics)
-            depth = depth.copy()
+        depth = mask_guards(depth)   # after the turn, so its top corners are the real top
         header = self._header(depth_message.getTimestamp())
         self.depth_image_pub.publish(Image(
             header=header, height=height, width=width, encoding='16UC1',
