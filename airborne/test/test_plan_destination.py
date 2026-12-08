@@ -148,7 +148,7 @@ def test_abort_cancels_download_and_late_items_cannot_start(plan_bridge):
     count(plan_bridge, 1)
     CommandBridge.request_mission_action(plan_bridge, CMD_ABORT, 254, 190)
     waypoint(plan_bridge, 0)
-    assert plan_bridge.pending_command["command_id"] == CMD_ABORT
+    assert plan_bridge.pending_command is None
     plan_bridge.connection.mav.mission_ack_send.assert_called_with(
         1, 1, mav.MAV_MISSION_OPERATION_CANCELLED, 0)
     plan_bridge.destination_client.call_async.assert_not_called()
@@ -176,9 +176,10 @@ def test_slow_plan_reports_progress_until_abort(plan_bridge, monkeypatch):
     count(node, 1)
     waypoint(node, 0)
     assert node.send_ack.call_args_list == [
-        *([progress] * 4), call(CMD_START, mav.MAV_RESULT_FAILED, 254, 190)
+        *([progress] * 4), call(CMD_START, mav.MAV_RESULT_FAILED, 254, 190),
+        call(CMD_ABORT, mav.MAV_RESULT_ACCEPTED, 254, 190),
     ]
-    assert node.pending_command["command_id"] == CMD_ABORT
+    assert node.pending_command is None
     node.destination_client.call_async.assert_not_called()
     node.request_start_authorization.assert_not_called()
 
@@ -188,7 +189,8 @@ def test_failed_download_cancellation_does_not_block_abort(plan_bridge):
     plan_bridge.connection.mav.mission_ack_send.side_effect = OSError("link lost")
     CommandBridge.request_mission_action(plan_bridge, CMD_ABORT, 254, 190)
     plan_bridge.abort_client.call_async.assert_called_once()
-    assert plan_bridge.pending_command["command_id"] == CMD_ABORT
+    plan_bridge.connection.mav.command_long_send.assert_called_once()
+    assert plan_bridge.pending_command is None
 
 
 def test_lost_item_is_re_requested(plan_bridge):

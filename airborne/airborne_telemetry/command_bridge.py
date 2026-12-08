@@ -9,6 +9,7 @@ os.environ["MAVLINK20"] = "1"
 import rclpy
 from rclpy.node import Node
 from rclpy.clock import Clock, ClockType
+from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy, HistoryPolicy
 from std_srvs.srv import Trigger, SetBool
 from interfaces.srv import SetGpsDestination, StartMission, StartPreflight
 from std_msgs.msg import String
@@ -45,10 +46,12 @@ VALID_MISSION_STATES = {
     "PILOT_OVERRIDE",
 }
 
+# PILOT_OVERRIDE too: after the pilot lands, Start must work again. The mission node itself refuses unless PX4 says disarmed.
 START_ALLOWED_STATES = {
     "IDLE",
     "COMPLETE",
-    "ABORT"
+    "ABORT",
+    "PILOT_OVERRIDE",
 }
 
 class CommandBridge(Node):
@@ -115,6 +118,11 @@ class CommandBridge(Node):
             self.on_mission_state,
             10
         )
+
+        # Transition reasons into the PX4 log too: the 2026-12-08 flight's autonomy log was lost and only the states remained.
+        self.create_subscription(String, "/autonomy/status", self.on_mission_status, QoSProfile(
+            reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+            history=HistoryPolicy.KEEP_LAST, depth=1))
 
         # Independent clock for communication and timeouts
         self.steady_clock = Clock(clock_type=ClockType.STEADY_TIME)
@@ -219,6 +227,14 @@ class CommandBridge(Node):
         if previous_state != state:
             self.get_logger().info(f"Mission state changed: {previous_state} -> {state}")
             self.send_mission_status()
+
+    def on_mission_status(self, message):
+        try:
+            reason = json.loads(message.data).get("reason")
+        except (TypeError, ValueError, AttributeError):
+            return
+        if reason and self.px4_connected:
+            self.send_statustext(f"LIDRON_WHY:{reason}", mavutil.mavlink.MAV_SEVERITY_INFO)
 
     def receive_messages(self):
         for _ in range(100):
@@ -407,44 +423,40 @@ class CommandBridge(Node):
         except Exception as error:
             self.reject_plan(f"Plan download failed: {error}")
 
-    def request_mission_action(self, command_id, source_system, source_component):
-
-        # Abort has priority over other pending commands
+    def abort(self, source_system, source_component):
+        # Abort never waits on autonomy: a busy or confused mission node denied it in flight (2026-12-08).
+        self.connection.mav.command_long_send(
+            self.system_id, 1, mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0, 0, 0, 0, 0, 0)
+        self.get_logger().warning("Abort: RTL sent to PX4")
         if self.pending_command is not None:
-            if (
-                command_id != CMD_ABORT
-                or self.pending_command["command_id"] == CMD_ABORT
-            ):
-                self.send_ack(
-                    command_id,
-                    mavutil.mavlink.MAV_RESULT_TEMPORARILY_REJECTED,
-                    source_system,
-                    source_component
-                )
-                return
-
             interrupted = self.pending_command
-            future = interrupted["future"]
-
-            self.get_logger().warning(
-                f"Abort interrupted {COMMAND_NAMES[interrupted['command_id']]}"
-            )
-
-            if not future.done():
-                future.cancel()
-
+            if not interrupted["future"].done():
+                interrupted["future"].cancel()
             self.send_statustext(
                 f"LIDRON_{COMMAND_NAMES[interrupted['command_id']].upper()}:Interrupted by Abort",
-                mavutil.mavlink.MAV_SEVERITY_WARNING
-            )
-
-            self.finish_command(
-                mavutil.mavlink.MAV_RESULT_FAILED
-            )
-
+                mavutil.mavlink.MAV_SEVERITY_WARNING)
+            self.finish_command(mavutil.mavlink.MAV_RESULT_FAILED)
             self.preflight_result = None
             self.preflight_received_at = None
             self.preflight_result_count = 0
+        # Still tell autonomy so it stops commanding; its answer no longer matters.
+        try:
+            if self.abort_client.service_is_ready():
+                self.abort_client.call_async(Trigger.Request())
+        except Exception as error:
+            self.get_logger().error(f"Abort: autonomy not told: {error}")
+        self.send_ack(CMD_ABORT, mavutil.mavlink.MAV_RESULT_ACCEPTED, source_system, source_component)
+
+    def request_mission_action(self, command_id, source_system, source_component):
+
+        if command_id == CMD_ABORT:
+            self.abort(source_system, source_component)
+            return
+
+        if self.pending_command is not None:
+            self.send_ack(command_id, mavutil.mavlink.MAV_RESULT_TEMPORARILY_REJECTED,
+                          source_system, source_component)
+            return
 
         # Resume must not start a new mission
         if command_id == CMD_RESUME:
@@ -463,11 +475,7 @@ class CommandBridge(Node):
                 return
 
         # Select the appropriate autonomy service
-        if command_id == CMD_ABORT:
-            client = self.abort_client
-            request = Trigger.Request()
-
-        elif command_id == CMD_RESUME:
+        if command_id == CMD_RESUME:
             client = self.resume_client
             request = Trigger.Request()
 
@@ -479,11 +487,6 @@ class CommandBridge(Node):
         # Verify service availability
         if not client.service_is_ready():
             self.get_logger().warning("Autonomy service unavailable")
-            if command_id == CMD_ABORT:
-                self.send_statustext(
-                    "LIDRON_ABORT:Service unavailable; not confirmed",
-                    mavutil.mavlink.MAV_SEVERITY_WARNING
-                )
             self.send_ack(
                 command_id,
                 mavutil.mavlink.MAV_RESULT_FAILED,
@@ -498,11 +501,6 @@ class CommandBridge(Node):
 
         except Exception as error:
             self.get_logger().error(f"Mission action request failed: {error}")
-            if command_id == CMD_ABORT:
-                self.send_statustext(
-                    "LIDRON_ABORT:Request failed; not confirmed",
-                    mavutil.mavlink.MAV_SEVERITY_WARNING
-                )
             self.send_ack(
                 command_id,
                 mavutil.mavlink.MAV_RESULT_FAILED,

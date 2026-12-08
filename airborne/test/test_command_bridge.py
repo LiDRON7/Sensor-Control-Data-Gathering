@@ -14,6 +14,7 @@ from airborne_telemetry.command_bridge import (
 )
 from pymavlink import mavutil
 from std_srvs.srv import Trigger, SetBool
+from std_msgs.msg import String
 from interfaces.srv import StartMission, StartPreflight
 
 @pytest.fixture
@@ -225,7 +226,19 @@ def action_bridge(bridge):
     bridge.abort_client = Mock()
     bridge.abort_client.service_is_ready.return_value = True
 
+    bridge.system_id = 1
+    bridge.connection = Mock()
+    bridge.abort.side_effect = lambda *args: CommandBridge.abort(bridge, *args)
+
     return bridge
+
+
+def assert_abort_returned_home(node, source=(254, 190)):
+    node.connection.mav.command_long_send.assert_called_once()
+    assert node.connection.mav.command_long_send.call_args.args[:3] == (1, 1, mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH)
+    node.abort_client.call_async.assert_called_once()
+    assert node.send_ack.call_args == ((CMD_ABORT, mavutil.mavlink.MAV_RESULT_ACCEPTED, *source),)
+    assert node.pending_command is None
 
 def test_pause_requests_enable_false(action_bridge):
     CommandBridge.request_mission_action(action_bridge, CMD_PAUSE, 254, 190)
@@ -280,17 +293,18 @@ def test_resume_rejected_with_stale_state(action_bridge):
     )
     assert action_bridge.pending_command is None
 
-def test_abort_requests_trigger(action_bridge):
+def test_abort_returns_home_through_px4_and_is_accepted(action_bridge):
     CommandBridge.request_mission_action(action_bridge, CMD_ABORT, 254, 190)
-    action_bridge.abort_client.call_async.assert_called_once()
     action_bridge.enable_client.call_async.assert_not_called()
+    assert isinstance(action_bridge.abort_client.call_async.call_args.args[0], Trigger.Request)
+    assert_abort_returned_home(action_bridge)
 
-    request = (action_bridge.abort_client.call_async.call_args.args[0])
 
-    assert isinstance(request, Trigger.Request)
-    assert action_bridge.pending_command["command_id"] == CMD_ABORT
-    assert action_bridge.pending_command["stage"] == "MISSION_ACTION"
-    action_bridge.send_ack.assert_not_called()
+def test_abort_returns_home_even_without_autonomy(action_bridge):
+    action_bridge.abort_client.service_is_ready.return_value = False
+    CommandBridge.request_mission_action(action_bridge, CMD_ABORT, 254, 190)
+    action_bridge.connection.mav.command_long_send.assert_called_once()
+    action_bridge.send_ack.assert_called_once_with(CMD_ABORT, mavutil.mavlink.MAV_RESULT_ACCEPTED, 254, 190)
 
 def test_mission_action_rejected_when_busy(action_bridge):
     pending = {"command_id": CMD_START}
@@ -696,7 +710,6 @@ def test_start_rejects_invalid_preflight(
 @pytest.mark.parametrize("state, fresh, valid, ready, expected", [
     ("HOLD", True, True, True, mavutil.mavlink.MAV_RESULT_DENIED),
     ("NAVIGATING", True, True, True, mavutil.mavlink.MAV_RESULT_DENIED),
-    ("PILOT_OVERRIDE", True, True, True, mavutil.mavlink.MAV_RESULT_DENIED),
     ("IDLE", False, True, True, mavutil.mavlink.MAV_RESULT_DENIED),
     ("IDLE", True, False, True, mavutil.mavlink.MAV_RESULT_DENIED),
     ("IDLE", True, True, False, mavutil.mavlink.MAV_RESULT_FAILED),
@@ -899,17 +912,8 @@ def test_abort_interrupts_pending_start(action_bridge, stage):
 
     old_future.cancel.assert_called_once()
 
-    action_bridge.send_ack.assert_called_once_with(
-        CMD_START,
-        mavutil.mavlink.MAV_RESULT_FAILED,
-        254,
-        190
-    )
-
-    action_bridge.abort_client.call_async.assert_called_once()
-
-    assert action_bridge.pending_command["command_id"] == CMD_ABORT
-    assert action_bridge.pending_command["future"] is abort_future
+    assert action_bridge.send_ack.call_args_list[0] == ((CMD_START, mavutil.mavlink.MAV_RESULT_FAILED, 254, 190),)
+    assert_abort_returned_home(action_bridge, (255, 190))
     assert action_bridge.preflight_result is None
     assert action_bridge.preflight_received_at is None
     assert action_bridge.preflight_result_count == 0
@@ -926,27 +930,15 @@ def test_abort_interrupts_pending_start(action_bridge, stage):
     action_bridge.start_preflight_client.call_async.assert_not_called()
     action_bridge.prepare_start_client.call_async.assert_not_called()
 
-    assert action_bridge.pending_command["command_id"] == CMD_ABORT
+    assert action_bridge.pending_command is None
 
 
-def test_duplicate_abort_rejected_when_pending(action_bridge):
-    pending = {"command_id": CMD_ABORT}
-    action_bridge.pending_command = pending
-
-    CommandBridge.request_mission_action(
-        action_bridge, CMD_ABORT, 254, 190
-    )
-
-    action_bridge.abort_client.call_async.assert_not_called()
-
-    action_bridge.send_ack.assert_called_once_with(
-        CMD_ABORT,
-        mavutil.mavlink.MAV_RESULT_TEMPORARILY_REJECTED,
-        254,
-        190
-    )
-
-    assert action_bridge.pending_command is pending
+def test_repeated_abort_is_never_rejected(action_bridge):
+    for _ in range(3):
+        CommandBridge.request_mission_action(action_bridge, CMD_ABORT, 254, 190)
+    assert action_bridge.connection.mav.command_long_send.call_count == 3
+    assert action_bridge.send_ack.call_args_list == [
+        ((CMD_ABORT, mavutil.mavlink.MAV_RESULT_ACCEPTED, 254, 190),)] * 3
 
 
 def test_start_requests_authorization(action_bridge):
@@ -1404,48 +1396,11 @@ def test_complete_start_failed_preflight(action_bridge):
     assert action_bridge.send_ack.call_count == 1
 
 
-def test_abort_unavailable_reports_unconfirmed(action_bridge):
-    action_bridge.abort_client.service_is_ready.return_value = False
-
-    CommandBridge.request_mission_action(
-        action_bridge, CMD_ABORT, 254, 190
-    )
-
-    action_bridge.send_statustext.assert_called_once_with(
-        "LIDRON_ABORT:Service unavailable; not confirmed",
-        mavutil.mavlink.MAV_SEVERITY_WARNING
-    )
-
-    action_bridge.send_ack.assert_called_once_with(
-        CMD_ABORT,
-        mavutil.mavlink.MAV_RESULT_FAILED,
-        254,
-        190
-    )
-
-    action_bridge.abort_client.call_async.assert_not_called()
-
-
-def test_abort_exception_reports_unconfirmed(action_bridge):
-    action_bridge.abort_client.call_async.side_effect = (
-        RuntimeError("Service request failed")
-    )
-
-    CommandBridge.request_mission_action(
-        action_bridge, CMD_ABORT, 254, 190
-    )
-
-    action_bridge.send_statustext.assert_called_once_with(
-        "LIDRON_ABORT:Request failed; not confirmed",
-        mavutil.mavlink.MAV_SEVERITY_WARNING
-    )
-
-    action_bridge.send_ack.assert_called_once_with(
-        CMD_ABORT,
-        mavutil.mavlink.MAV_RESULT_FAILED,
-        254,
-        190
-    )
+def test_abort_still_accepted_when_autonomy_call_raises(action_bridge):
+    action_bridge.abort_client.call_async.side_effect = RuntimeError("Service request failed")
+    CommandBridge.request_mission_action(action_bridge, CMD_ABORT, 254, 190)
+    action_bridge.connection.mav.command_long_send.assert_called_once()
+    action_bridge.send_ack.assert_called_once_with(CMD_ABORT, mavutil.mavlink.MAV_RESULT_ACCEPTED, 254, 190)
 
 
 def test_abort_timeout_reports_unconfirmed(action_bridge):
@@ -1558,3 +1513,20 @@ def test_state_update_after_start_timeout(action_bridge):
         "LIDRON_STATE:PREFLIGHT",
         mavutil.mavlink.MAV_SEVERITY_INFO
     )
+
+
+def test_start_after_pilot_override_downloads_plan(action_bridge):
+    # Landed after a takeover: Start must reach the mission node, which checks disarmed itself (2026-12-08).
+    action_bridge.mission_state = "PILOT_OVERRIDE"
+    action_bridge.connection = Mock()
+    CommandBridge.request_plan(action_bridge, CMD_START, 254, 190)
+    action_bridge.send_ack.assert_not_called()
+    assert action_bridge.pending_command["stage"] == "PLAN_COUNT"
+
+
+def test_transition_reason_goes_to_px4_log(bridge):
+    bridge.px4_connected = True
+    CommandBridge.on_mission_status(bridge, String(data='{"state": "HOLD", "reason": "no safe path found"}'))
+    CommandBridge.on_mission_status(bridge, String(data='{"state": "IDLE", "reason": ""}'))
+    CommandBridge.on_mission_status(bridge, String(data="not json"))
+    bridge.send_statustext.assert_called_once_with("LIDRON_WHY:no safe path found", mavutil.mavlink.MAV_SEVERITY_INFO)
