@@ -413,7 +413,7 @@
    "type": "text",
    "x": 960,
    "y": 192,
-   "width": 264.0,
+   "width": 297.0,
    "height": 37.5,
    "angle": 0,
    "strokeColor": "#495057",
@@ -434,8 +434,8 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "Wi-Fi hotspot  \u00b7  ROS 2 commands\n+ camera video (UDP 5600)",
-   "originalText": "Wi-Fi hotspot  \u00b7  ROS 2 commands\n+ camera video (UDP 5600)",
+   "text": "Wi-Fi hotspot  \u00b7  ROS 2, QGC MAVLink\n+ camera video (UDP 5600)",
+   "originalText": "Wi-Fi hotspot  \u00b7  ROS 2, QGC MAVLink\n+ camera video (UDP 5600)",
    "fontSize": 15,
    "fontFamily": 5,
    "textAlign": "left",
@@ -1677,6 +1677,10 @@
     {
      "id": "a-lidar-pi",
      "type": "arrow"
+    },
+    {
+     "id": "a-px-pi-usb",
+     "type": "arrow"
     }
    ],
    "updated": 1,
@@ -1808,6 +1812,10 @@
     },
     {
      "id": "a-px-sik-telem1",
+     "type": "arrow"
+    },
+    {
+     "id": "a-px-pi-usb",
      "type": "arrow"
     }
    ],
@@ -3016,10 +3024,10 @@
   {
    "id": "mp-s",
    "type": "text",
-   "x": 1390.0,
+   "x": 1373.375,
    "y": 481.125,
-   "width": 140,
-   "height": 19,
+   "width": 173.25,
+   "height": 18.75,
    "angle": 0,
    "strokeColor": "#868e96",
    "backgroundColor": "transparent",
@@ -3041,8 +3049,8 @@
    "updated": 1793972378333,
    "link": null,
    "locked": false,
-   "text": "500 mW SiK on USB",
-   "originalText": "500 mW SiK on USB",
+   "text": "SiK on USB + Pi Wi-Fi",
+   "originalText": "SiK on USB + Pi Wi-Fi",
    "fontSize": 15,
    "fontFamily": 5,
    "textAlign": "center",
@@ -8271,6 +8279,93 @@
    "locked": false,
    "text": "USB \u00b7 RTCM3",
    "originalText": "USB \u00b7 RTCM3",
+   "fontSize": 15,
+   "fontFamily": 5,
+   "textAlign": "left",
+   "verticalAlign": "top",
+   "containerId": null,
+   "lineHeight": 1.25,
+   "autoResize": true
+  },
+  {
+   "id": "a-px-pi-usb",
+   "type": "arrow",
+   "x": 840,
+   "y": 596,
+   "width": 0,
+   "height": 212,
+   "angle": 0,
+   "strokeColor": "#868e96",
+   "backgroundColor": "transparent",
+   "fillStyle": "solid",
+   "strokeWidth": 2,
+   "strokeStyle": "dotted",
+   "roughness": 1,
+   "opacity": 100,
+   "groupIds": [],
+   "frameId": null,
+   "roundness": null,
+   "seed": 1779046313,
+   "version": 1,
+   "versionNonce": 734978342,
+   "isDeleted": false,
+   "boundElements": [],
+   "updated": 1,
+   "link": null,
+   "locked": false,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     -212
+    ]
+   ],
+   "lastCommittedPoint": null,
+   "startArrowhead": "arrow",
+   "endArrowhead": "arrow",
+   "elbowed": false,
+   "startBinding": {
+    "elementId": "px",
+    "focus": 0,
+    "gap": 4
+   },
+   "endBinding": {
+    "elementId": "pi",
+    "focus": 0,
+    "gap": 4
+   }
+  },
+  {
+   "id": "a-px-pi-usb-t",
+   "type": "text",
+   "x": 722,
+   "y": 440,
+   "width": 115.50000000000001,
+   "height": 37.5,
+   "angle": 0,
+   "strokeColor": "#495057",
+   "backgroundColor": "transparent",
+   "fillStyle": "solid",
+   "strokeWidth": 2,
+   "strokeStyle": "solid",
+   "roughness": 1,
+   "opacity": 100,
+   "groupIds": [],
+   "frameId": null,
+   "roundness": null,
+   "seed": 1115586128,
+   "version": 1,
+   "versionNonce": 986122247,
+   "isDeleted": false,
+   "boundElements": [],
+   "updated": 1,
+   "link": null,
+   "locked": false,
+   "text": "USB \u00b7 MAVLink\nmavlink-router",
+   "originalText": "USB \u00b7 MAVLink\nmavlink-router",
    "fontSize": 15,
    "fontFamily": 5,
    "textAlign": "left",
