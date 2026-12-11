@@ -36,6 +36,11 @@ You should see `/fmu/out/vehicle_status` and `/oakd/depth/points`, among others.
 
 The SiK radio plugs into Pixhawk TELEM1, so QGroundControl still reaches PX4 if the Pi is down.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/data-flow-dark.png">
+  <img alt="Who talks to whom: sensors, the containers on the Pi, PX4, QGroundControl and the RTK base" src="docs/architecture/data-flow-light.png">
+</picture>
+
 ## The camera is mounted upside down
 
 Both drones carry the OAK-D upside down so the cable clears the frame. The `oak-d` container turns the depth and the video 180 degrees before publishing.
