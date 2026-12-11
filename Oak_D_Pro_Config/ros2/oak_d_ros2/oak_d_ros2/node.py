@@ -16,13 +16,14 @@ from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import Image, PointCloud2
 from sensor_msgs_py.point_cloud2 import create_cloud_xyz32
-from std_msgs.msg import Header
+from std_msgs.msg import Header, String
 
 from oak_d_interfaces.msg import ObjectDistanceArray
 
-from .depth import depth_points, upright
+from .depth import depth_points, mask_guards, upright
 from .messages import distance_message
 
 
@@ -48,7 +49,7 @@ class OakDistanceNode(Node):
             self.show_preview = self.declare_parameter('show_preview', True, descriptor).value
 
             self.enable_stream = self.declare_parameter('enable_stream', False, descriptor).value
-            self.stream_host = self.declare_parameter('stream_host', '10.42.0.113', descriptor).value
+            self.stream_host = self.declare_parameter('stream_host', '', descriptor).value
             self.stream_port = self.declare_parameter('stream_port', 5600, descriptor).value
             self.stream_width = self.declare_parameter('stream_width', 640, descriptor).value
             self.stream_height = self.declare_parameter('stream_height', 480, descriptor).value
@@ -72,14 +73,13 @@ class OakDistanceNode(Node):
             self._worker.start()
             self.get_logger().info(f'Publishing object distances on {self.publisher.topic_name}')
 
-            if self.enable_stream:
-                self._start_gstreamer()
-                self._stream_thread = threading.Thread(target=self._stream_worker, name='oak_stream_worker', daemon=True)
-                self._stream_thread.start()
-                self.get_logger().info(
-                    f'Streaming video to {self.stream_host}:{self.stream_port} '
-                    f'({self.stream_width}x{self.stream_height}@{self.stream_fps}fps, {self.stream_bitrate}kbps)'
-                )
+            if self.enable_stream and self.stream_host:
+                self._start_stream(self.stream_host)
+            elif self.enable_stream:
+                # No fixed address: stream to the QGC laptop the MAVLink router found on the Pi's Wi-Fi, and encode
+                # nothing while no QGC is connected.
+                self.create_subscription(String, '/gcs/address', self._on_gcs, QoSProfile(
+                    depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         except BaseException:
             self.destroy_node()
             raise
@@ -102,9 +102,30 @@ class OakDistanceNode(Node):
             self._pending = (acquisition_time, records)
             self._condition.notify()
 
+    def _start_stream(self, host):
+        self.stream_host = host
+        self._stream_stop.clear()
+        self._start_gstreamer()
+        self._stream_thread = threading.Thread(target=self._stream_worker, name='oak_stream_worker', daemon=True)
+        self._stream_thread.start()
+        self.get_logger().info(
+            f'Streaming video to {self.stream_host}:{self.stream_port} '
+            f'({self.stream_width}x{self.stream_height}@{self.stream_fps}fps, {self.stream_bitrate}kbps)'
+        )
+
+    def _on_gcs(self, message):
+        if message.data == self.stream_host:
+            return
+        self._stop_gstreamer()
+        self.stream_host = ''
+        if message.data:
+            self._start_stream(message.data)
+        else:
+            self.get_logger().info('QGC gone, video stopped')
+
     def stream_frame(self, frame):
         """Queue a frame for GStreamer streaming. Non-blocking, drops if full."""
-        if not self.enable_stream:
+        if self._stream_process is None or self._stream_stop.is_set():
             return
         try:
             resized = cv2.resize(frame, (self.stream_width, self.stream_height))
@@ -155,7 +176,7 @@ class OakDistanceNode(Node):
         intrinsics = self._intrinsics
         if self.upside_down:
             depth, intrinsics = upright(depth, intrinsics)
-            depth = depth.copy()
+        depth = mask_guards(depth)   # after the turn, so its top corners are the real top
         header = self._header(depth_message.getTimestamp())
         self.depth_image_pub.publish(Image(
             header=header, height=height, width=width, encoding='16UC1',

@@ -71,8 +71,40 @@ services:
     init: true
     network_mode: host
     ipc: host
-    devices:
-      - "${PIXHAWK_DEVICE:-/dev/serial/by-id/usb-Auterion_PX4_FMU_v6X.x_0-if00}:/dev/pixhawk"
+    environment:
+      ROS_DOMAIN_ID: "${ROS_DOMAIN_ID:-0}"
+      FASTDDS_BUILTIN_TRANSPORTS: UDPv4
+    security_opt:
+      - no-new-privileges:true
+    # The router owns the Pixhawk's USB port; the bridge gets its MAVLink from it on UDP 14540.
+    command:
+      - ros2
+      - run
+      - airborne_telemetry
+      - mavlink_command_bridge
+      - --ros-args
+      - -p
+      - mavlink_endpoint:=udpin:127.0.0.1:14540
+
+  # Shares the Pixhawk's USB MAVLink with QGC on the Pi's Wi-Fi (UDP 14550, finds QGC by itself) and with the bridge.
+  mavlink-router:
+    build:
+      context: .
+      dockerfile: airborne/Dockerfile
+      additional_contexts:
+        autonomy_interfaces: ../Autonomous-Systems/src/interfaces
+    container_name: mavlink-router
+    restart: unless-stopped
+    init: true
+    network_mode: host
+    ipc: host
+    # The whole /dev, not a `devices:` entry: the Pixhawk's USB comes and goes (it reboots, the cable gets bumped), and
+    # Docker resolves a device only once at start. On 2026-12-04 the USB came back during a restart and the container
+    # stayed down for good. USB serial ports are character devices with major number 166.
+    volumes:
+      - /dev:/dev
+    device_cgroup_rules:
+      - "c 166:* rmw"
     group_add:
       - "${SERIAL_GID:-20}"
     environment:
@@ -84,12 +116,10 @@ services:
       - ros2
       - run
       - airborne_telemetry
-      - mavlink_command_bridge
+      - mavlink_router
       - --ros-args
       - -p
-      - mavlink_endpoint:=/dev/pixhawk
-      - -p
-      - mavlink_baud:=115200
+      - "serial:=${PIXHAWK_DEVICE:-/dev/serial/by-id/usb-Auterion_PX4_FMU_v6X.x_0-if00}"
 
   # Connects PX4 (TELEM2) to ROS 2: /fmu/in/* and /fmu/out/* for the autonomy code.
   px4-agent:
@@ -172,3 +202,5 @@ services:
       - oak_d_ros2
       - distances.launch.py
       - show_preview:=false
+      # Video to the QGC laptop the router found (QGC: UDP h.264 video, port 5600).
+      - enable_stream:=true

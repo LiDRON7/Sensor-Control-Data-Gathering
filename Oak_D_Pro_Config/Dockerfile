@@ -42,6 +42,12 @@ RUN python3 -m venv --system-site-packages "${VIRTUAL_ENV}" \
 
 WORKDIR /opt/oak_ws
 
+# OAK-D Pro is an RVC2 device. Preloading this archive makes normal container
+# startup independent of HubAI and internet access. Before the source, so a code change rebuilds
+# from cache without downloading it again (a rebuild failed on 2026-12-04 when the zoo was unreachable).
+RUN mkdir -p "${DEPTHAI_ZOO_CACHE_PATH}" \
+    && python -c 'import depthai as dai; description = dai.NNModelDescription(); description.model = "yolov6-nano"; description.platform = "RVC2"; assert description.check(); print(dai.getModelFromZoo(description, useCached=True, cacheDirectory="/opt/depthai-models", progressFormat="pretty"))'
+
 # setup.py installs this script through ../../Object_Detection_With_Distance.py,
 # so it must remain at the workspace root relative to src/oak_d_ros2.
 COPY Oak_D_Pro_Config/Object_Detection_With_Distance.py ./
@@ -59,11 +65,6 @@ RUN source "/opt/ros/${ROS_DISTRO}/setup.bash" \
     && python /usr/bin/colcon build \
         --merge-install \
         --packages-up-to oak_d_ros2
-
-# OAK-D Pro is an RVC2 device. Preloading this archive makes normal container
-# startup independent of HubAI and internet access.
-RUN mkdir -p "${DEPTHAI_ZOO_CACHE_PATH}" \
-    && python -c 'import depthai as dai; description = dai.NNModelDescription(); description.model = "yolov6-nano"; description.platform = "RVC2"; assert description.check(); print(dai.getModelFromZoo(description, useCached=True, cacheDirectory="/opt/depthai-models", progressFormat="pretty"))'
 
 RUN addgroup --system oak \
     && adduser \

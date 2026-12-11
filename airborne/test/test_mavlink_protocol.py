@@ -36,7 +36,7 @@ def test_timeout_warning_mavlink_encoding():
     message = messages[0]
 
     assert message.get_type() == "STATUSTEXT"
-    assert message.severity == mavlink.MAV_SEVERITY_WARNING
+    assert message.severity == mavlink.MAV_SEVERITY_INFO  # sent as INFO so QGC doesn't speak it
     assert message.text == expected
 
 

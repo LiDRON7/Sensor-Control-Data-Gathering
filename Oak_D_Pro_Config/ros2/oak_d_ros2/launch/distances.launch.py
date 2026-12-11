@@ -16,7 +16,7 @@ def generate_launch_description():
         DeclareLaunchArgument('namespace', default_value='oak'),
         DeclareLaunchArgument('show_preview', default_value='true'),
         DeclareLaunchArgument('enable_stream', default_value='false'),
-        DeclareLaunchArgument('stream_host', default_value='10.42.0.113'),
+        DeclareLaunchArgument('stream_host', default_value=''),
         DeclareLaunchArgument('stream_port', default_value='5600'),
         DeclareLaunchArgument('stream_width', default_value='640'),
         DeclareLaunchArgument('stream_height', default_value='480'),
