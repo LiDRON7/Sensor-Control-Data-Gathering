@@ -67,4 +67,4 @@ docker run --rm --entrypoint bash sensor-control-data-gathering-oak-d:latest -lc
 - [docs/pi-known-issues.md](docs/pi-known-issues.md): every problem we hit on the Pi and the fix
 - [docs/topics.md](docs/topics.md): every topic, who sends it and who uses it
 - [CONTAINERS-WALKTHROUGH.md](CONTAINERS-WALKTHROUGH.md): building, running and debugging each container
-- [Telemetry-Communication](https://github.com/LiDRON7/Telemetry-Communication#set-up-the-ground-station): the ground station and the RTK base
+- [docs/ground-station.md](docs/ground-station.md): set up the ground radio and the RTK base
